@@ -1,0 +1,232 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flappy Bird Game</title>
+</head>
+<body>
+<script>
+// -------------------------
+// FLAPPY BIRD DEVTOOLS - SLOWER & IN-CANVAS RESTART
+// -------------------------
+
+// CLEAR PAGE
+document.body.innerHTML = "";
+document.body.style.margin = "0";
+document.body.style.display = "flex";
+document.body.style.flexDirection = "column";
+document.body.style.alignItems = "center";
+document.body.style.fontFamily = "Arial, sans-serif";
+
+// CANVAS
+const canvas = document.createElement("canvas");
+canvas.width = 400;
+canvas.height = 600;
+document.body.appendChild(canvas);
+const ctx = canvas.getContext("2d");
+
+// BUTTONS CONTAINER (for title screen)
+const controls = document.createElement("div");
+controls.style.margin = "10px";
+document.body.appendChild(controls);
+
+function makeButton(text, action) {
+  const btn = document.createElement("button");
+  btn.innerText = text;
+  btn.style.margin = "5px";
+  btn.style.padding = "10px 20px";
+  btn.style.fontSize = "16px";
+  btn.onclick = action;
+  controls.appendChild(btn);
+  return btn;
+}
+
+// AUDIO
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playBeep(freq, duration=0.1) {
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.frequency.value = freq;
+  osc.start();
+  gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+// -------------------------
+// GAME STATE
+// -------------------------
+let gameState = "title"; // title, running, paused, gameover
+let frame = 0;
+let score = 0;
+let highScore = localStorage.getItem("flappyHighScore") || 0;
+let pipes = [];
+let powerUps = [];
+let collectibles = [];
+let speed = 3;
+let pipeGap = 160;
+let doublePoints = false;
+let invincible = false;
+
+// BIRD - slower physics
+const bird = { x:80, y:250, width:30, height:30, gravity:0.4, lift:-6, velocity:0 };
+
+// -------------------------
+// BUTTONS
+makeButton("Start", ()=>{ if(gameState==="title"||gameState==="gameover"){ resetGame(); gameState="running"; gameLoop(); }});
+makeButton("Pause", ()=>{ if(gameState==="running") gameState="paused"; });
+makeButton("Resume", ()=>{ if(gameState==="paused") { gameState="running"; gameLoop(); }});
+
+// -------------------------
+// CONTROLS
+function flap(){ if(gameState==="running"){ audioCtx.resume(); bird.velocity=bird.lift; playBeep(500); } }
+document.addEventListener("keydown", e=>{ if(e.code==="Space") flap(); });
+canvas.addEventListener("click", flap);
+canvas.addEventListener("touchstart", flap);
+
+// -------------------------
+// RESET GAME
+// -------------------------
+function resetGame(){
+  bird.y=250; bird.velocity=0; pipes=[]; powerUps=[]; collectibles=[]; frame=0;
+  score=0; speed=3; pipeGap=160; invincible=false; doublePoints=false;
+  document.body.style.background="#70c5ce";
+  controls.style.display = "flex";
+}
+
+// -------------------------
+// DRAW FUNCTIONS
+// -------------------------
+function drawTitle(){
+  ctx.fillStyle="#4fc3f7";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#fff";
+  ctx.font="50px Comic Sans MS";
+  ctx.textAlign="center";
+  ctx.fillText("Flappy Bird", canvas.width/2, canvas.height/2-50);
+  ctx.font="20px Arial";
+  ctx.fillText("Press Start or Space to Flap!", canvas.width/2, canvas.height/2);
+}
+
+function drawBird(){ ctx.font="30px Arial"; ctx.fillText("🐤", bird.x, bird.y+25); }
+function drawPipes(){ ctx.fillStyle="green"; pipes.forEach(p=>{ ctx.fillRect(p.x,0,60,p.top); ctx.fillRect(p.x,p.bottom,60,canvas.height); }); }
+function drawPowerUps(){ ctx.fillStyle="gold"; powerUps.forEach(p=>{ ctx.beginPath(); ctx.arc(p.x,p.y,10,0,Math.PI*2); ctx.fill(); }); }
+function drawCollectibles(){ ctx.fillStyle="pink"; collectibles.forEach(c=>{ ctx.beginPath(); ctx.arc(c.x,c.y,8,0,Math.PI*2); ctx.fill(); }); }
+function drawScore(){
+  ctx.fillStyle="black"; ctx.font="18px Arial"; ctx.textAlign="left";
+  ctx.fillText("Score: "+score,20,30);
+  ctx.fillText("High: "+highScore,20,55);
+  if(invincible) ctx.fillText("INVINCIBLE!",20,80);
+  if(doublePoints) ctx.fillText("DOUBLE POINTS!",20,105);
+}
+
+// GAME OVER with in-canvas restart button
+function drawGameOver(){
+  ctx.fillStyle="#0008";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#fff";
+  ctx.font="50px Comic Sans MS"; ctx.textAlign="center";
+  ctx.fillText("GAME OVER",canvas.width/2,canvas.height/2-60);
+  ctx.font="25px Arial";
+  ctx.fillText("Score: "+score,canvas.width/2,canvas.height/2-20);
+  ctx.fillText("High Score: "+highScore,canvas.width/2,canvas.height/2+20);
+
+  // Draw a "Restart" button on canvas
+  ctx.fillStyle="#ff4081";
+  ctx.fillRect(canvas.width/2 - 60, canvas.height/2 + 50, 120, 40);
+  ctx.fillStyle="#fff"; ctx.font="20px Arial";
+  ctx.fillText("Restart", canvas.width/2, canvas.height/2 + 78);
+}
+
+// -------------------------
+// CHECK CLICK FOR IN-CANVAS RESTART
+// -------------------------
+canvas.addEventListener("click", e=>{
+  if(gameState==="gameover"){
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    if(x >= canvas.width/2 - 60 && x <= canvas.width/2 + 60 &&
+       y >= canvas.height/2 + 50 && y <= canvas.height/2 + 90){
+      resetGame(); gameState="running"; gameLoop();
+    }
+  }
+});
+
+// -------------------------
+// UPDATE FUNCTIONS
+// -------------------------
+function updateBird(){ bird.velocity+=bird.gravity; bird.y+=bird.velocity; if(bird.y<0||bird.y+bird.height>canvas.height) triggerGameOver(); }
+
+function updatePipes(){
+  if(frame%90===0){
+    let top=Math.random()*(canvas.height-pipeGap-100)+50;
+    pipes.push({ x:canvas.width, top:top, bottom:top+pipeGap, scored:false });
+    if(Math.random()<0.3){ powerUps.push({ x:canvas.width, y:top+pipeGap/2 }); }
+  }
+  pipes.forEach(pipe=>{
+    pipe.x-=speed;
+    if(!invincible && bird.x<pipe.x+60 && bird.x+bird.width>pipe.x && (bird.y<pipe.top||bird.y+bird.height>pipe.bottom)) triggerGameOver();
+    if(!pipe.scored && pipe.x+60<bird.x){
+      score += doublePoints?2:1;
+      playBeep(800); pipe.scored=true;
+      const colors=["#ff4b1f","#ff9068","#f9d423","#4facfe","#00f2fe"];
+      document.body.style.background=colors[Math.floor(Math.random()*colors.length)];
+    }
+  });
+  pipes=pipes.filter(p=>p.x>-60);
+}
+
+function updatePowerUps(){
+  powerUps.forEach(p=>{ p.x-=speed; 
+    if(bird.x<p.x+10 && bird.x+bird.width>p.x-10 && bird.y<p.y+10 && bird.y+bird.height>p.y-10){
+      doublePoints=true; playBeep(300); setTimeout(()=>doublePoints=false,4000); p.x=-100;
+    }
+  });
+  powerUps=powerUps.filter(p=>p.x>0);
+}
+
+function updateCollectibles(){
+  if(frame%150===0){ collectibles.push({ x:canvas.width, y:Math.random()*(canvas.height-20)+10 }); }
+  collectibles.forEach(c=>{ c.x-=speed; 
+    if(bird.x<c.x+8 && bird.x+bird.width>c.x-8 && bird.y<c.y+8 && bird.y+bird.height>c.y-8){
+      score+=1; playBeep(1000); c.x=-100;
+    }
+  });
+  collectibles=collectibles.filter(c=>c.x>0);
+}
+
+function increaseDifficulty(){ if(frame%600===0){ speed+=0.3; pipeGap-=5; if(pipeGap<100) pipeGap=100; } }
+
+function triggerGameOver(){
+  gameState="gameover"; playBeep(150,0.5);
+  if(score>highScore){ highScore=score; localStorage.setItem("flappyHighScore",highScore); }
+  controls.style.display="flex";
+}
+
+// -------------------------
+// GAME LOOP
+// -------------------------
+function gameLoop(){
+  if(gameState==="title"){ drawTitle(); requestAnimationFrame(gameLoop); return; }
+  if(gameState==="gameover"){ drawGameOver(); return; }
+  if(gameState!=="running") return;
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawBird(); drawPipes(); drawPowerUps(); drawCollectibles(); drawScore();
+  updateBird(); updatePipes(); updatePowerUps(); updateCollectibles(); increaseDifficulty();
+  frame++;
+  requestAnimationFrame(gameLoop);
+}
+
+// -------------------------
+// START
+// -------------------------
+gameLoop();
+
+</script>
+</body>
+</html>
